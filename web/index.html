@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Claude Code Viewer</title>
+<style>
+  /* ── Reset & base ─────────────────────────────────── */
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg:       #0f1117;
+    --surface:  #1a1d27;
+    --border:   #2a2d3e;
+    --text:     #e2e4ef;
+    --muted:    #7b7f99;
+    --accent:   #7c6af7;
+    --user:     #1e3a5f;
+    --user-b:   #2d5a9b;
+    --asst:     #1e2435;
+    --asst-b:   #2a3150;
+    --tool-use: #2a2010;
+    --tool-b:   #c09040;
+    --result:   #102018;
+    --result-b: #30a060;
+    --think:    #1e1030;
+    --think-b:  #7050c0;
+    --err:      #2a1010;
+    --err-b:    #c04040;
+    --cost:     #3adf90;
+    --tok:      #9ab4ff;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-size: 14px;
+    color: var(--text);
+    background: var(--bg);
+  }
+
+  /* ── Layout ───────────────────────────────────────── */
+  body { display: flex; height: 100vh; overflow: hidden; }
+  #sidebar { width: 300px; min-width: 220px; background: var(--surface); border-right: 1px solid var(--border); display: flex; flex-direction: column; overflow: hidden; }
+  #main { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+  #topbar { background: var(--surface); border-bottom: 1px solid var(--border); padding: 10px 16px; display: flex; align-items: center; gap: 16px; flex-shrink: 0; }
+  #conversation { flex: 1; overflow-y: auto; padding: 16px 24px; display: flex; flex-direction: column; gap: 10px; }
+  #empty { display: flex; align-items: center; justify-content: center; height: 100%; color: var(--muted); font-size: 15px; }
+
+  /* ── Sidebar ──────────────────────────────────────── */
+  #sidebar-header { padding: 14px 14px 8px; border-bottom: 1px solid var(--border); }
+  #sidebar-header h1 { font-size: 14px; font-weight: 600; color: var(--text); letter-spacing: .3px; }
+  #sidebar-header p { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  #search { margin: 8px 10px; padding: 6px 10px; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; color: var(--text); font-size: 12px; width: calc(100% - 20px); }
+  #search::placeholder { color: var(--muted); }
+  #search:focus { outline: none; border-color: var(--accent); }
+  #session-list { flex: 1; overflow-y: auto; padding: 4px 0; }
+
+  /* ── Quota panel ──────────────────────────────────── */
+  #quota-panel { border-top: 1px solid var(--border); padding: 10px 14px 12px; background: var(--bg); flex-shrink: 0; }
+  #quota-panel h3 { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .7px; color: var(--muted); margin-bottom: 8px; }
+  .plan-tabs { display:flex; gap:4px; margin-bottom:10px; }
+  .plan-tab { flex:1; font-size:10px; font-weight:600; padding:3px 0; border-radius:4px; border:1px solid var(--border); background:none; color:var(--muted); cursor:pointer; text-align:center; transition:all .12s; }
+  .plan-tab:hover { border-color:var(--accent); color:var(--text); }
+  .plan-tab.active { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .quota-row { display:flex; flex-direction:column; gap:3px; margin-bottom:8px; }
+  .quota-row:last-child { margin-bottom:0; }
+  .quota-label { display:flex; justify-content:space-between; font-size:11px; align-items:center; }
+  .quota-period { color:var(--muted); font-size:11px; }
+  .quota-right { display:flex; gap:5px; align-items:baseline; font-size:10px; }
+  .quota-used { font-weight:700; color:var(--cost); }
+  .quota-sep  { color:var(--muted); }
+  .quota-limit { color:var(--muted); }
+  .quota-pct  { font-weight:700; min-width:34px; text-align:right; font-size:11px; }
+  .quota-bar-wrap { height:5px; background:var(--border); border-radius:3px; overflow:hidden; }
+  .quota-bar { height:100%; border-radius:3px; transition:width .5s ease, background .3s; }
+  .bar-5h   { background:linear-gradient(90deg,#7c6af7,#a090ff); }
+  .bar-sec  { background:linear-gradient(90deg,#3adf90,#60ffb0); }
+  .quota-note { font-size:9px; color:var(--muted); margin-top:6px; opacity:.7; }
+  .session-item { padding: 10px 14px; cursor: pointer; border-bottom: 1px solid var(--border); transition: background .12s; }
+  .session-item:hover { background: #222535; }
+  .session-item.active { background: #252840; border-left: 3px solid var(--accent); }
+  .s-msg { font-size: 12px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
+  .s-meta { font-size: 10px; color: var(--muted); margin-top: 4px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .s-cost { color: var(--cost); font-weight: 600; }
+  .s-tok  { color: var(--tok); }
+
+  /* ── Topbar ───────────────────────────────────────── */
+  #topbar-title { font-size: 13px; font-weight: 600; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+  .stat { display: flex; flex-direction: column; align-items: center; gap: 1px; min-width: 72px; }
+  .stat-val { font-size: 13px; font-weight: 700; }
+  .stat-label { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .5px; }
+  .cost-val { color: var(--cost); }
+  .tok-val  { color: var(--tok); }
+  .divider  { width: 1px; height: 32px; background: var(--border); }
+
+  /* ── Turn cards ───────────────────────────────────── */
+  .turn { border-radius: 10px; padding: 12px 14px; position: relative; max-width: 900px; }
+  .turn-header { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 11px; }
+  .role-badge { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .8px; padding: 2px 6px; border-radius: 4px; }
+  .turn-time { color: var(--muted); font-size: 10px; }
+  .turn-body { font-size: 13px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; }
+
+  /* User */
+  .turn-user { background: var(--user); border: 1px solid var(--user-b); align-self: flex-start; }
+  .turn-user .role-badge { background: var(--user-b); color: #8cc4ff; }
+
+  /* Assistant text */
+  .turn-asst { background: var(--asst); border: 1px solid var(--asst-b); align-self: flex-start; }
+  .turn-asst .role-badge { background: var(--asst-b); color: var(--accent); }
+
+  /* Thinking */
+  .turn-thinking { background: var(--think); border: 1px solid var(--think-b); align-self: flex-start; opacity: .85; }
+  .turn-thinking .role-badge { background: var(--think-b); color: #c0a0ff; }
+
+  /* Tool use */
+  .turn-tool-use { background: var(--tool-use); border: 1px solid var(--tool-b); align-self: flex-start; }
+  .turn-tool-use .role-badge { background: var(--tool-b); color: #ffe080; }
+
+  /* Tool result */
+  .turn-result { background: var(--result); border: 1px solid var(--result-b); align-self: flex-start; }
+  .turn-result.error-result { background: var(--err); border-color: var(--err-b); }
+  .turn-result .role-badge { background: var(--result-b); color: #80ffb0; }
+  .turn-result.error-result .role-badge { background: var(--err-b); color: #ff9090; }
+
+  /* ── Collapsible ──────────────────────────────────── */
+  .collapse-btn { background: none; border: 1px solid var(--border); color: var(--muted); font-size: 10px; padding: 2px 7px; border-radius: 4px; cursor: pointer; margin-left: auto; transition: all .12s; }
+  .collapse-btn:hover { background: var(--border); color: var(--text); }
+  .collapsible { overflow: hidden; }
+  .collapsible.collapsed { display: none; }
+
+  /* ── Tool layout ──────────────────────────────────── */
+  .tool-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 8px; }
+  .tool-section { background: rgba(0,0,0,.25); border-radius: 6px; padding: 8px 10px; }
+  .tool-section-label { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin-bottom: 4px; }
+  .tool-section pre { font-size: 11px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; font-family: "SF Mono", "Fira Code", monospace; color: #d0d8ff; max-height: 280px; overflow-y: auto; }
+
+  /* ── Usage chip ───────────────────────────────────── */
+  .usage-row { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+  .chip { font-size: 10px; padding: 2px 7px; border-radius: 10px; font-weight: 600; background: rgba(255,255,255,.05); border: 1px solid var(--border); }
+  .chip.cost-chip { color: var(--cost); border-color: #2a6040; background: #0a2010; }
+  .chip.in-chip   { color: var(--tok); border-color: #1a2a50; background: #0a1020; }
+  .chip.out-chip  { color: #c0b0ff; border-color: #2a1a50; background: #100a20; }
+  .chip.cache-chip{ color: #ffa060; border-color: #402010; background: #180800; }
+  .chip.model-chip{ color: var(--muted); }
+
+  /* ── Markdown-ish code blocks ─────────────────────── */
+  .turn-body code { background: rgba(0,0,0,.4); padding: 1px 5px; border-radius: 3px; font-family: "SF Mono", monospace; font-size: 11.5px; color: #c0d8ff; }
+  .turn-body pre  { background: rgba(0,0,0,.4); padding: 10px 12px; border-radius: 7px; margin: 6px 0; overflow-x: auto; }
+  .turn-body pre code { background: none; padding: 0; }
+
+  /* ── Scrollbar ────────────────────────────────────── */
+  ::-webkit-scrollbar { width: 5px; height: 5px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+
+  /* ── Loading ──────────────────────────────────────── */
+  .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin .6s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+
+<!-- Sidebar -->
+<div id="sidebar">
+  <div id="sidebar-header">
+    <h1>Claude Code Viewer</h1>
+    <p>Full conversation + cost + token explorer</p>
+  </div>
+  <input id="search" type="text" placeholder="Search sessions…">
+  <div id="session-list"><div style="padding:16px;color:var(--muted);font-size:12px;">Loading…</div></div>
+
+  <!-- Quota panel -->
+  <div id="quota-panel">
+    <h3>Usage vs Plan Quota</h3>
+
+    <!-- Plan selector -->
+    <div class="plan-tabs">
+      <button class="plan-tab" data-plan="pro"   onclick="selectPlan('pro')">Pro</button>
+      <button class="plan-tab" data-plan="max5x"  onclick="selectPlan('max5x')">Max 5×</button>
+      <button class="plan-tab" data-plan="max20x" onclick="selectPlan('max20x')">Max 20×</button>
+    </div>
+
+    <!-- Rolling 5-hour window (applies to all plans) -->
+    <div class="quota-row">
+      <div class="quota-label">
+        <span class="quota-period">⏱ Rolling 5-hour</span>
+        <div class="quota-right">
+          <span class="quota-used" id="q-5h-cost">—</span>
+          <span class="quota-sep">/</span>
+          <span class="quota-limit" id="q-5h-limit">—</span>
+          <span class="quota-pct" id="q-5h-pct">—</span>
+        </div>
+      </div>
+      <div class="quota-bar-wrap"><div class="quota-bar bar-5h" id="q-5h-bar" style="width:0%"></div></div>
+    </div>
+
+    <!-- Secondary window (daily for Pro, weekly for Max) -->
+    <div class="quota-row">
+      <div class="quota-label">
+        <span class="quota-period" id="q-sec-label">—</span>
+        <div class="quota-right">
+          <span class="quota-used" id="q-sec-cost">—</span>
+          <span class="quota-sep">/</span>
+          <span class="quota-limit" id="q-sec-limit">—</span>
+          <span class="quota-pct" id="q-sec-pct">—</span>
+        </div>
+      </div>
+      <div class="quota-bar-wrap"><div class="quota-bar bar-sec" id="q-sec-bar" style="width:0%"></div></div>
+    </div>
+
+    <div style="margin-top:5px;font-size:10px;color:var(--muted);display:flex;justify-content:space-between">
+      <span>All time: <span id="q-all-cost" style="color:var(--text);font-weight:600">—</span></span>
+      <span id="q-turns" style="color:var(--muted)"></span>
+    </div>
+    <div class="quota-note">⚠ Limits are estimates — Anthropic does not publish exact quotas.</div>
+  </div>
+</div>
+
+<!-- Main -->
+<div id="main">
+  <div id="topbar">
+    <div id="topbar-title" style="color:var(--muted);">Select a session</div>
+    <div id="topbar-stats" style="display:none;contents">
+      <div class="divider"></div>
+      <div class="stat"><span class="stat-val cost-val" id="stat-cost">—</span><span class="stat-label">Total Cost</span></div>
+      <div class="stat"><span class="stat-val tok-val"  id="stat-in">—</span><span class="stat-label">Input Tok</span></div>
+      <div class="stat"><span class="stat-val tok-val"  id="stat-out">—</span><span class="stat-label">Output Tok</span></div>
+      <div class="stat"><span class="stat-val"          id="stat-cache" style="color:#ffa060">—</span><span class="stat-label">Cache Read</span></div>
+      <div class="stat"><span class="stat-val"          id="stat-total" style="color:#ddd">—</span><span class="stat-label">Total Tok</span></div>
+    </div>
+  </div>
+  <div id="conversation">
+    <div id="empty">← Select a session to explore</div>
+  </div>
+</div>
+
+<script>
+// ── Utilities ─────────────────────────────────────────────────────────────────
+const fmtCost = v => v >= 0.001 ? `$${v.toFixed(4)}` : v > 0 ? `$${v.toFixed(6)}` : '$0';
+const fmtTok  = v => v >= 1e6 ? `${(v/1e6).toFixed(1)}M` : v >= 1000 ? `${(v/1000).toFixed(1)}K` : String(v||0);
+const fmtTs   = ts => ts ? new Date(ts).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit', second:'2-digit'}) : '';
+const esc     = s => (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+
+function renderMarkdown(text) {
+  // Very lightweight: code blocks, inline code, bold
+  return esc(text)
+    .replace(/```([\s\S]*?)```/g, '<pre><code>$1</code></pre>')
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+}
+
+function usageChips(u) {
+  if (!u) return '';
+  const parts = [];
+  if (u.cost_usd)                     parts.push(`<span class="chip cost-chip">💰 ${fmtCost(u.cost_usd)}</span>`);
+  if (u.input_tokens)                 parts.push(`<span class="chip in-chip">↓ ${fmtTok(u.input_tokens)} in</span>`);
+  if (u.output_tokens)                parts.push(`<span class="chip out-chip">↑ ${fmtTok(u.output_tokens)} out</span>`);
+  if (u.cache_read_input_tokens)      parts.push(`<span class="chip cache-chip">⚡ ${fmtTok(u.cache_read_input_tokens)} cache</span>`);
+  if (u.model)                        parts.push(`<span class="chip model-chip">${esc(u.model)}</span>`);
+  return parts.length ? `<div class="usage-row">${parts.join('')}</div>` : '';
+}
+
+function collapseBtn(id, label='▼ hide') {
+  return `<button class="collapse-btn" onclick="toggleCollapse('${id}')">${label}</button>`;
+}
+function toggleCollapse(id) {
+  const el = document.getElementById(id);
+  el.classList.toggle('collapsed');
+  const btn = el.previousElementSibling?.querySelector('.collapse-btn') ||
+              el.closest('.turn')?.querySelector('.collapse-btn');
+  if (btn) btn.textContent = el.classList.contains('collapsed') ? '▶ show' : '▼ hide';
+}
+
+// ── Turn renderers ────────────────────────────────────────────────────────────
+function renderUser(t) {
+  return `
+  <div class="turn turn-user">
+    <div class="turn-header">
+      <span class="role-badge">User</span>
+      <span class="turn-time">${fmtTs(t.timestamp)}</span>
+    </div>
+    <div class="turn-body">${renderMarkdown(t.text)}</div>
+  </div>`;
+}
+
+function renderAssistantText(t) {
+  const uid = 'a-' + Math.random().toString(36).slice(2);
+  return `
+  <div class="turn turn-asst">
+    <div class="turn-header">
+      <span class="role-badge">Assistant</span>
+      <span class="turn-time">${fmtTs(t.timestamp)}</span>
+      ${collapseBtn(uid)}
+    </div>
+    <div class="collapsible" id="${uid}">
+      <div class="turn-body">${renderMarkdown(t.text)}</div>
+      ${usageChips(t.usage)}
+    </div>
+  </div>`;
+}
+
+function renderThinking(t) {
+  const uid = 't-' + Math.random().toString(36).slice(2);
+  return `
+  <div class="turn turn-thinking">
+    <div class="turn-header">
+      <span class="role-badge">Thinking</span>
+      <span class="turn-time">${fmtTs(t.timestamp)}</span>
+      <button class="collapse-btn" onclick="toggleCollapse('${uid}')">▶ show</button>
+    </div>
+    <div class="collapsible collapsed" id="${uid}">
+      <div class="turn-body">${esc(t.text)}</div>
+    </div>
+  </div>`;
+}
+
+function renderToolUse(t) {
+  const uid = 'tu-' + Math.random().toString(36).slice(2);
+  const inputStr = JSON.stringify(t.tool_input, null, 2);
+  // Special formatting for Bash command
+  const isCmd = t.tool_name === 'Bash' && t.tool_input?.command;
+  const inputDisplay = isCmd
+    ? `<div class="tool-section"><div class="tool-section-label">Command</div><pre>${esc(t.tool_input.command)}</pre>${t.tool_input.description ? `<div style="margin-top:4px;font-size:11px;color:var(--muted)">${esc(t.tool_input.description)}</div>` : ''}</div>`
+    : `<div class="tool-section"><div class="tool-section-label">Input</div><pre>${esc(inputStr)}</pre></div>`;
+
+  return `
+  <div class="turn turn-tool-use">
+    <div class="turn-header">
+      <span class="role-badge">Tool Call</span>
+      <span style="font-size:12px;font-weight:600;color:#ffe080;">${esc(t.tool_name)}</span>
+      <span class="turn-time">${fmtTs(t.timestamp)}</span>
+      ${collapseBtn(uid)}
+    </div>
+    <div class="collapsible" id="${uid}">
+      ${inputDisplay}
+      ${usageChips(t.usage)}
+    </div>
+  </div>`;
+}
+
+function renderToolResult(t) {
+  const uid = 'tr-' + Math.random().toString(36).slice(2);
+  const isErr = t.is_error;
+  const cls = isErr ? 'turn-result error-result' : 'turn-result';
+  const badge = isErr ? 'Error' : 'Tool Result';
+  const output = t.output || '';
+  const lines = output.split('\n').length;
+  const initiallyCollapsed = lines > 30;
+
+  return `
+  <div class="turn ${cls}">
+    <div class="turn-header">
+      <span class="role-badge">${badge}</span>
+      <span style="font-size:11px;color:var(--muted);">${esc(t.tool_name)}</span>
+      <span class="turn-time">${fmtTs(t.timestamp)}</span>
+      <button class="collapse-btn" onclick="toggleCollapse('${uid}')">${initiallyCollapsed ? '▶ show' : '▼ hide'}</button>
+    </div>
+    <div class="collapsible${initiallyCollapsed ? ' collapsed' : ''}" id="${uid}">
+      <div class="tool-section" style="margin-top:4px;">
+        <div class="tool-section-label">Output <span style="font-weight:400">(${lines} lines)</span></div>
+        <pre>${esc(output)}</pre>
+      </div>
+    </div>
+  </div>`;
+}
+
+function renderTurn(t) {
+  switch (t.type) {
+    case 'user':           return renderUser(t);
+    case 'assistant_text': return renderAssistantText(t);
+    case 'thinking':       return renderThinking(t);
+    case 'tool_use':       return renderToolUse(t);
+    case 'tool_result':    return renderToolResult(t);
+    default: return '';
+  }
+}
+
+// ── Session list ──────────────────────────────────────────────────────────────
+let allSessions = [];
+let activeId = null;
+
+async function loadSessions() {
+  const res = await fetch('/api/sessions');
+  allSessions = await res.json();
+  renderSessionList(allSessions);
+}
+
+function renderSessionList(sessions) {
+  const el = document.getElementById('session-list');
+  if (!sessions.length) {
+    el.innerHTML = '<div style="padding:16px;color:var(--muted);font-size:12px;">No sessions found.</div>';
+    return;
+  }
+  el.innerHTML = sessions.map(s => `
+  <div class="session-item${s.session_id === activeId ? ' active' : ''}" onclick="loadSession('${s.session_id}')">
+    <div class="s-msg" title="${esc(s.first_message)}">${esc(s.first_message)}</div>
+    <div class="s-meta">
+      <span class="s-cost">${fmtCost(s.total_cost)}</span>
+      <span class="s-tok">${fmtTok(s.total_input_tokens + s.total_output_tokens)} tok</span>
+      <span>${s.turns} turns</span>
+      <span>${s.started_at ? new Date(s.started_at).toLocaleDateString() : ''}</span>
+    </div>
+  </div>`).join('');
+}
+
+document.getElementById('search').addEventListener('input', e => {
+  const q = e.target.value.toLowerCase();
+  renderSessionList(allSessions.filter(s =>
+    s.first_message.toLowerCase().includes(q) ||
+    s.cwd.toLowerCase().includes(q) ||
+    s.session_id.toLowerCase().includes(q)
+  ));
+});
+
+// ── Load conversation ─────────────────────────────────────────────────────────
+async function loadSession(sessionId) {
+  activeId = sessionId;
+  renderSessionList(allSessions.filter(s => {
+    const q = document.getElementById('search').value.toLowerCase();
+    return !q || s.first_message.toLowerCase().includes(q) || s.cwd.toLowerCase().includes(q);
+  }));
+
+  const conv = document.getElementById('conversation');
+  conv.innerHTML = '<div id="empty"><div class="spinner"></div></div>';
+
+  const res = await fetch(`/api/sessions/${sessionId}`);
+  const data = await res.json();
+
+  // Topbar
+  document.getElementById('topbar-title').textContent =
+    (data.meta?.cwd || sessionId).split('/').pop() + ' · ' + sessionId.slice(0, 8);
+  document.getElementById('topbar-stats').style.display = 'contents';
+  document.getElementById('stat-cost').textContent  = fmtCost(data.totals.cost_usd);
+  document.getElementById('stat-in').textContent    = fmtTok(data.totals.input_tokens);
+  document.getElementById('stat-out').textContent   = fmtTok(data.totals.output_tokens);
+  document.getElementById('stat-cache').textContent = fmtTok(data.totals.cache_read_tokens);
+  document.getElementById('stat-total').textContent = fmtTok(data.totals.total_tokens);
+
+  // Conversation
+  if (!data.turns.length) {
+    conv.innerHTML = '<div id="empty">No conversation turns found.</div>';
+    return;
+  }
+  conv.innerHTML = data.turns.map(renderTurn).join('');
+  conv.scrollTop = 0;
+}
+
+// ── Quota ─────────────────────────────────────────────────────────────────────
+let currentPlan = 'pro';
+
+function pctColor(pct) {
+  if (pct >= 90) return '#ff6060';
+  if (pct >= 70) return '#ffaa40';
+  if (pct >= 50) return '#ffe060';
+  return null;
+}
+
+function applyBar(barId, pctId, pct) {
+  const bar = document.getElementById(barId);
+  const lbl = document.getElementById(pctId);
+  bar.style.width = pct + '%';
+  const c = pctColor(pct);
+  if (c) bar.style.background = c;
+  lbl.textContent = pct + '%';
+  lbl.style.color = c || 'var(--text)';
+}
+
+async function loadQuota(plan) {
+  const url = plan ? `/api/quota?plan=${plan}` : '/api/quota';
+  const data = await fetch(url).then(r => r.json());
+  const b = data.buckets;
+  const P = data.pct;
+  const pl = data.plan;
+
+  // Update plan tabs
+  document.querySelectorAll('.plan-tab').forEach(t => {
+    t.classList.toggle('active', t.dataset.plan === data.plan_key);
+  });
+  currentPlan = data.plan_key;
+
+  // 5-hour rolling
+  document.getElementById('q-5h-cost').textContent  = fmtCost(b.rolling_5h.cost);
+  document.getElementById('q-5h-limit').textContent = fmtCost(pl.rolling_5h_usd);
+  applyBar('q-5h-bar', 'q-5h-pct', P.rolling_5h);
+
+  // Secondary window (daily for Pro, weekly for Max)
+  document.getElementById('q-sec-label').textContent = '📊 ' + pl.secondary_label;
+  document.getElementById('q-sec-cost').textContent  = fmtCost(b.secondary.cost);
+  document.getElementById('q-sec-limit').textContent = fmtCost(pl.secondary_usd);
+  applyBar('q-sec-bar', 'q-sec-pct', P.secondary);
+
+  document.getElementById('q-all-cost').textContent = fmtCost(b.all.cost);
+  document.getElementById('q-turns').textContent    = b.rolling_5h.turns + ' turns (5h)';
+}
+
+async function selectPlan(plan) {
+  await fetch('/api/quota/plan', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({plan})});
+  loadQuota(plan);
+}
+
+// ── Init ──────────────────────────────────────────────────────────────────────
+loadSessions();
+loadQuota();
+</script>
+</body>
+</html>
